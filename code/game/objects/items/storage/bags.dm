@@ -524,13 +524,13 @@
 	for(var/i = 1 to 50)
 		var/obj/item/reagent_containers/cup/tube/fluoro = new(src)
 		fluoro.name = "fluorosurfactant"
-		fluoro.reagents.add_reagent(/datum/reagent/fluorosurfactant, 2.68, reagtemp = 300)
+		fluoro.reagents.add_reagent(/datum/reagent/fluorosurfactant, 2.38, reagtemp = 300)
 
 	// 50 ice tubes
 	for(var/i = 1 to 50)
 		var/obj/item/reagent_containers/cup/tube/ice_tube = new(src)
 		ice_tube.name = "Ice"
-		ice_tube.reagents.add_reagent(/datum/reagent/consumable/ice, 2.91, reagtemp = 270)
+		ice_tube.reagents.add_reagent(/datum/reagent/consumable/ice, 2.54, reagtemp = 270)
 
 /*
  *  Biowaste bag (mostly for virologists)
