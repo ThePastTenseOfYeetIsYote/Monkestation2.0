@@ -1699,6 +1699,19 @@
 			return
 		return usr.client?.mark_datum(datum_to_mark)
 
+	else if(href_list["damage_overview"])
+		if(!check_rights(R_ADMIN))
+			return
+		var/mob/living/carbon/tracked = locate(href_list["damage_overview"])
+		if(!istype(tracked))
+			return
+		var/datum/component/damage_notifier/notifier = tracked.GetComponent(/datum/component/damage_notifier)
+		var/datum/damage_overview/overview = LAZYACCESS(notifier?.overviews, src)
+		if(!overview)
+			to_chat(usr, span_warning("You are not tracking [tracked]'s damage. Tag [tracked.p_them()] first."))
+			return
+		overview.ui_interact(usr)
+
 #ifndef DISABLE_DREAMLUAU
 	else if(href_list["lua_state"])
 		if(!check_rights(R_DEBUG))

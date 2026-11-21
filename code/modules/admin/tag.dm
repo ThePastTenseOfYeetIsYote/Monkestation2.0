@@ -12,12 +12,14 @@
 	RegisterSignal(target_datum, COMSIG_QDELETING, PROC_REF(handle_tagged_del), override = TRUE)
 	if(iscarbon(target_datum))
 		target_datum.AddComponentFrom(src, /datum/component/damage_notifier)
+		to_chat(owner, span_notice("[target_datum] has been tagged and their damage is being tracked. [ADMIN_DAMAGE_LOG(target_datum)]"))
+		return
 	to_chat(owner, span_notice("[target_datum] has been tagged."))
 
 /// Delivers a damage tracking report from a tagged carbon's [/datum/component/damage_notifier]
 /datum/admins/proc/receive_damage_report(message)
 	if(owner)
-		to_chat(owner, message)
+		to_chat(owner, message, type = MESSAGE_TYPE_ATTACKLOG, avoid_highlighting = TRUE)
 
 /// Get ahead of the curve with deleting
 /datum/admins/proc/handle_tagged_del(datum/source)
@@ -72,7 +74,7 @@ ADMIN_VERB(display_tags, R_ADMIN, FALSE, "View Tags", "Display all of the tagged
 				continue
 			else if(iscarbon(iter_datum))
 				var/mob/living/carbon/resolved_carbon = iter_datum
-				specific_info = "[TAG_CARBON_HEALTH(resolved_carbon)] | [AREACOORD(resolved_carbon)] [ADMIN_PP(iter_datum)] [ADMIN_FLW(iter_datum)]"
+				specific_info = "[TAG_CARBON_HEALTH(resolved_carbon)] | [AREACOORD(resolved_carbon)] [ADMIN_PP(iter_datum)] [ADMIN_FLW(iter_datum)] [ADMIN_DAMAGE_LOG(iter_datum)]"
 			else if(isliving(iter_datum))
 				var/mob/living/resolved_living = iter_datum
 				specific_info = "[TAG_SIMPLE_HEALTH(resolved_living)] | [AREACOORD(resolved_living)] [ADMIN_PP(iter_datum)] [ADMIN_FLW(iter_datum)]"
