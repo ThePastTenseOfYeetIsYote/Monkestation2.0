@@ -185,6 +185,10 @@
 "bV" = (
 /obj/machinery/light/directional/north,
 /mob/living/carbon/human,
+/obj/effect/mapping_helpers/atom_injector/trait_injector{
+	target_type = /mob/living/carbon/human;
+	trait_name = "nodeath"
+	},
 /obj/effect/turf_decal/tile/blue{
 	dir = 4
 	},
@@ -194,7 +198,6 @@
 /area/station/medical/medbay)
 "bW" = (
 /obj/machinery/camera/autoname/directional/north,
-/mob/living/carbon/human,
 /obj/effect/turf_decal/tile/blue{
 	dir = 4
 	},
@@ -662,7 +665,6 @@
 /obj/effect/mapping_helpers/airalarm/unlocked,
 /obj/machinery/power/apc/auto_name/directional/west,
 /obj/structure/cable,
-/mob/living/carbon/human,
 /obj/effect/turf_decal/tile/blue/opposingcorners{
 	dir = 1
 	},
@@ -3761,7 +3763,6 @@
 /obj/effect/turf_decal/tile/blue{
 	dir = 4
 	},
-/mob/living/carbon/human,
 /turf/open/floor/iron/white/corner{
 	dir = 1
 	},
