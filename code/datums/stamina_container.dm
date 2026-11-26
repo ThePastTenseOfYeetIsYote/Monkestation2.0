@@ -67,7 +67,7 @@
 		if(seconds_per_tick && is_regenerating)
 			set_current(min(current + (regen_rate*seconds_per_tick), maximum))
 		loss = maximum - current
-		loss_as_percent = loss ? (loss == maximum ? 0 : loss / maximum * 100) : 0
+		loss_as_percent = loss * 100 / maximum
 
 	if(current == maximum)
 		process_stamina = FALSE
@@ -180,6 +180,7 @@
 	if(value == maximum)
 		return
 	maximum = value
+	current = min(current, maximum)
 	update()
 	return TRUE
 

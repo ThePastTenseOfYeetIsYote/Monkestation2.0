@@ -22,7 +22,6 @@
 	melee_damage_lower = 5
 	melee_damage_upper = 15
 	can_buckle_to = FALSE
-	can_be_held = TRUE
 
 	damage_coeff = list(BRUTE = 1, BURN = -1, TOX = 1, CLONE = 1, STAMINA = 1, OXY = 1) //Healed by fire
 	unsuitable_cold_damage = 15
@@ -143,8 +142,8 @@
 	var/static/list/pet_commands = list(
 		/datum/pet_command/idle,
 		/datum/pet_command/free,
-		/datum/pet_command/follow,
-		/datum/pet_command/point_targeting/attack/slime,
+		/datum/pet_command/follow/slime,
+		/datum/pet_command/attack/slime,
 		/datum/pet_command/slime_split,
 	)
 
@@ -155,6 +154,7 @@
 
 /mob/living/basic/slime/Initialize(mapload, new_type = /datum/slime_type/grey, new_life_stage = SLIME_LIFE_STAGE_BABY)
 	. = ..()
+	AddElement(/datum/element/can_be_held)
 
 	evolve_action = new (src)
 	evolve_action.Grant(src)
@@ -184,7 +184,7 @@
 
 	// TRAIT_CAREFUL_STEPS so we don't squash iceroaches and such. slimes are soft and squishy it makes sense.
 	// TRAIT_NO_IMMOBILIZE is for slimes sitting on us - can_feed_on() refuses a slime that can't move, so they'd never leave for food
-	add_traits(list(TRAIT_CANT_RIDE, TRAIT_VENTCRAWLER_ALWAYS, TRAIT_CAREFUL_STEPS, TRAIT_LIGHTWEIGHT, TRAIT_NO_IMMOBILIZE), INNATE_TRAIT)
+	add_traits(list(TRAIT_CANT_RIDE, TRAIT_CAN_MOUNT_HUMANS, TRAIT_VENTCRAWLER_ALWAYS, TRAIT_CAREFUL_STEPS, TRAIT_LIGHTWEIGHT, TRAIT_NO_IMMOBILIZE), INNATE_TRAIT)
 
 	RegisterSignal(src, COMSIG_HOSTILE_PRE_ATTACKINGTARGET, PROC_REF(on_slime_pre_attack))
 	RegisterSignal(src, COMSIG_ATOM_ATTACK_HAND, PROC_REF(on_attack_hand))
@@ -305,7 +305,10 @@
 		return
 	if(isslime(old_seat))
 		start_stack_cooldown()
-	pixel_z = initial(pixel_z) + stack_pixel_z()
+		// the seat too, or the two of them just keep taking turns
+		var/mob/living/basic/slime/old_slime = old_seat
+		old_slime.start_stack_cooldown()
+	update_stack_position()
 	// whatever we just did, we moved out from under anyone sitting on us
 	dump_riders()
 	// not COMSIG_LIVING_SET_BUCKLED, that fires before buckled changes, so regenerate_icons() would still see the old meal
@@ -324,7 +327,7 @@
 /mob/living/basic/slime/proc/is_calm()
 	if(is_latched() || (istate & ISTATE_HARM) || was_recently_attacked())
 		return FALSE
-	return !ai_controller?.blackboard[BB_SLIME_RABID] && !ai_controller?.blackboard[BB_BASIC_MOB_CURRENT_TARGET] && !ai_controller?.blackboard[BB_SLIME_EAT_TARGET]
+	return !ai_controller?.blackboard[BB_SLIME_RABID] && !ai_controller?.blackboard[BB_CURRENT_TARGET] && !ai_controller?.blackboard[BB_SLIME_EAT_TARGET]
 
 /// Whether we and other can share a tile, which takes both sides being out of combat.
 /mob/living/basic/slime/proc/can_slip_past(atom/movable/other)
