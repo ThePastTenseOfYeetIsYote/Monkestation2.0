@@ -392,6 +392,17 @@
 /obj/item/organ/internal/brain/blob_act(obj/structure/blob/B)
 	set_organ_damage(maxHealth)
 
+/obj/item/organ/internal/brain/run_atom_armor(damage_amount, damage_type, damage_flag = 0, attack_dir, armour_penetration = 0, armour_ignorance = 0)
+	// destroying someone's last shot at a revive should take effort, no magdumping it
+	if(damage_flag != FIRE && damage_flag != ACID && damage_flag != BOMB)
+		return 0
+	return ..()
+
+/obj/item/organ/internal/brain/ex_act(severity, target)
+	if(severity < EXPLODE_DEVASTATE)
+		return FALSE
+	return ..()
+
 /obj/item/organ/internal/brain/zombie
 	name = "zombie brain"
 	desc = "This glob of green mass can't have much intelligence inside it."
@@ -407,7 +418,7 @@
 /obj/item/organ/internal/brain/primitive //No like books and stompy metal men
 	name = "primitive brain"
 	desc = "This juicy piece of meat has a clearly underdeveloped frontal lobe."
-	organ_traits = list(TRAIT_ADVANCEDTOOLUSER, TRAIT_CAN_STRIP, TRAIT_PRIMITIVE) // No literacy
+	organ_traits = list(TRAIT_ADVANCEDTOOLUSER, TRAIT_CAN_STRIP, TRAIT_PRIMITIVE, TRAIT_NECROPOLIS_WORSHIP) // No literacy
 
 /obj/item/organ/internal/brain/lustrous
 	name = "lustrous brain"
