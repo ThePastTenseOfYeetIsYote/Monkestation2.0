@@ -61,6 +61,8 @@ GLOBAL_PROTECT(lua_state_stack)
 		return
 	if(status == "runtime" && supress_runtimes)
 		return
+	if(feed) // MONKESTATION EDIT - /datum/world_topic/lua reads the state's output from its feed
+		add_to_feed(result)
 	var/append_to_log = TRUE
 	var/index_of_log
 	if(log.len)
@@ -104,6 +106,7 @@ GLOBAL_PROTECT(lua_state_stack)
 		result = list("status" = "error", "message" = "load returned null (it may have runtimed - check the runtime logs)", "name" = "input")
 	if(istext(result))
 		result = parse_error(result, "input")
+	result = finish_call(result) // MONKESTATION EDIT - errors raised by lua_raise()
 	result["chunk"] = script
 	check_if_slept(result)
 
@@ -150,6 +153,7 @@ GLOBAL_PROTECT(lua_state_stack)
 		result = list("status" = "error", "message" = "call_function returned null (it may have runtimed - check the runtime logs)", "name" = jointext(function, "."))
 	if(istext(result))
 		result = parse_error(result, jointext(function, "."))
+	result = finish_call(result) // MONKESTATION EDIT - errors raised by lua_raise()
 	check_if_slept(result)
 	return result
 
@@ -176,6 +180,7 @@ GLOBAL_PROTECT(lua_state_stack)
 		result = list("status" = "error", "message" = "awaken returned null (it may have runtimed - check the runtime logs)", "name" = "An attempted awaken")
 	if(istext(result))
 		result = parse_error(result, "An attempted awaken")
+	result = finish_call(result) // MONKESTATION EDIT - errors raised by lua_raise()
 	check_if_slept(result)
 	return result
 
@@ -193,6 +198,7 @@ GLOBAL_PROTECT(lua_state_stack)
 		result = list("status" = "error", "param" = "resume returned null (it may have runtimed - check the runtime logs)", "name" = "An attempted resume")
 	if(istext(result))
 		result = parse_error(result, "An attempted resumt")
+	result = finish_call(result) // MONKESTATION EDIT - errors raised by lua_raise()
 	check_if_slept(result)
 	return result
 

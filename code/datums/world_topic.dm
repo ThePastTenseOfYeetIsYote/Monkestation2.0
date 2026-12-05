@@ -25,6 +25,8 @@
 	var/key_valid
 	/// If the comms.txt config key is required. If you flip this to false, ensure the code is correct and the query you receive is legit.
 	var/require_comms_key = TRUE
+	/// MONKESTATION ADDITION: address of the caller, as world/Topic got it
+	var/addr
 
 /datum/world_topic/proc/TryRun(list/input)
 	key_valid = (CONFIG_GET(string/comms_key) == input["key"]) && CONFIG_GET(string/comms_key) && input["key"]

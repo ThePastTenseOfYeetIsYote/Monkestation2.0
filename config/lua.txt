@@ -7,3 +7,7 @@ LUA_PATH ?.luau
 LUA_PATH lua/?
 LUA_PATH lua/?.lua
 LUA_PATH lua/?.luau
+
+## Seconds a Lua call may run before it fails with "execution limit reached". 0 or unset = no limit:
+## an endless loop then freezes the server until it is killed.
+#LUA_EXECUTION_LIMIT 5

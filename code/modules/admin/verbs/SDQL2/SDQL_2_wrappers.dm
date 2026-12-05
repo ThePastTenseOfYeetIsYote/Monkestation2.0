@@ -107,10 +107,24 @@
 /proc/_new(type, arguments)
 	var/datum/result
 
-	if(!length(arguments))
-		result = new type()
-	else
-		result = new type(arglist(arguments))
+	// MONKESTATION EDIT START - new() with arglist() is an "illegal use of list2args()" runtime when the call comes through
+	// byondapi (Lua's dm.new), so the usual argument counts are passed directly
+	switch(length(arguments))
+		if(0)
+			result = new type()
+		if(1)
+			result = new type(arguments[1])
+		if(2)
+			result = new type(arguments[1], arguments[2])
+		if(3)
+			result = new type(arguments[1], arguments[2], arguments[3])
+		if(4)
+			result = new type(arguments[1], arguments[2], arguments[3], arguments[4])
+		if(5)
+			result = new type(arguments[1], arguments[2], arguments[3], arguments[4], arguments[5])
+		else
+			result = new type(arglist(arguments))
+	// MONKESTATION EDIT END
 
 	if(istype(result))
 		result.datum_flags |= DF_VAR_EDITED

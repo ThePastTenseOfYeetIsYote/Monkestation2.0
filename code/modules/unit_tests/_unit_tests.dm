@@ -173,6 +173,7 @@
 #include "load_map_security.dm"
 #include "loadout_duplicates.dm"
 #include "lootpanel.dm"
+#include "lua_agent.dm"
 #include "lungs.dm"
 #include "machine_disassembly.dm"
 #include "map_landmarks.dm"

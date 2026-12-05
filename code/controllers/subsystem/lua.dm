@@ -21,7 +21,7 @@ SUBSYSTEM_DEF(lua)
 	var/list/needs_gc_cycle = list()
 
 /datum/controller/subsystem/lua/Initialize()
-	DREAMLUAU_SET_EXECUTION_LIMIT_SECS(5)
+	apply_execution_limit() // MONKESTATION EDIT - LUA_EXECUTION_LIMIT config entry, was a hardcoded 5 seconds
 	// Set wrappers to ensure that lua scripts are subject to the same safety restrictions as other admin tooling
 	DREAMLUAU_SET_NEW_WRAPPER("/proc/wrap_lua_new")
 	DREAMLUAU_SET_VAR_GET_WRAPPER("/proc/wrap_lua_get_var")
@@ -39,6 +39,7 @@ SUBSYSTEM_DEF(lua)
 	for(var/path in config_paths)
 		lua_path += path
 	world.SetConfig("env", "LUAU_PATH", jointext(lua_path, ";"))
+	apply_execution_limit() // MONKESTATION EDIT
 
 /datum/controller/subsystem/lua/proc/queue_resume(datum/lua_state/state, index, arguments)
 	if(!initialized)

@@ -40,6 +40,8 @@
 
 	// send it immediately
 	SSchat.send_immediate(target, message)
+	if(length(GLOB.lua_chat_watch)) // MONKESTATION EDIT - chat of mobs watched by Lua (_recent_chat)
+		lua_chat_capture(target, html, text)
 
 /**
  * Sends the message to the recipient (target).
@@ -88,3 +90,5 @@
 	if(avoid_highlighting) message["avoidHighlighting"] = avoid_highlighting
 
 	SSchat.queue(target, message)
+	if(length(GLOB.lua_chat_watch)) // MONKESTATION EDIT - chat of mobs watched by Lua (_recent_chat)
+		lua_chat_capture(target, html, text)

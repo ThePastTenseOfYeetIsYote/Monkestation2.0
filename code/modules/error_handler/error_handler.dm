@@ -8,7 +8,12 @@ GLOBAL_VAR_INIT(total_runtimes_skipped, 0)
 	GLOB.total_runtimes++
 
 	if(!istype(E)) //Something threw an unusual exception
-		log_world("uncaught runtime error: [E]")
+		// MONKESTATION EDIT START - runtimes in procs called through byondapi (dreamluau) arrive here with a null exception:
+		// at least name the procs, and fail the Lua call that ran them
+		var/frames = lua_describe_frames(caller)
+		log_world("uncaught runtime error: [E] in [frames]")
+		lua_raise_runtime("in [frames] (BYOND passes no error message for runtimes here)")
+		// MONKESTATION EDIT END
 		return ..()
 
 	//this is snowflake because of a byond bug (ID:2306577), do not attempt to call non-builtin procs in this if
@@ -156,6 +161,7 @@ GLOBAL_VAR_INIT(total_runtimes_skipped, 0)
 #ifndef DISABLE_DREAMLUAU
 	if(is_lua_call)
 		SSlua.log_involved_runtime(E, desclines, lua_stacks)
+		lua_raise_runtime("[E.name] at [E.file]:[E.line]") // MONKESTATION EDIT
 #endif
 	if(silencing)
 		desclines += "  (This error will now be silenced for [DisplayTimeText(configured_error_silence_time)])"

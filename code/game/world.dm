@@ -320,6 +320,7 @@ GLOBAL_VAR(restart_counter)
 		return
 
 	handler = new handler()
+	handler.addr = addr // MONKESTATION EDIT - lets handlers refuse non-local callers (/datum/world_topic/lua)
 	return handler.TryRun(input)
 
 /world/proc/AnnouncePR(announcement, list/payload)
@@ -530,7 +531,7 @@ GLOBAL_VAR(restart_counter)
 /world/proc/on_tickrate_change()
 	SStimer?.reset_buckets()
 #ifndef DISABLE_DREAMLUAU
-	DREAMLUAU_SET_EXECUTION_LIMIT_MILLIS(tick_lag * 100)
+	SSlua?.apply_execution_limit() // MONKESTATION EDIT - was DREAMLUAU_SET_EXECUTION_LIMIT_MILLIS(tick_lag * 100), which silently replaced SSlua's limit
 #endif
 
 /world/Profile(command, type, format)

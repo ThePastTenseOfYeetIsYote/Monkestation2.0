@@ -182,10 +182,12 @@ GLOBAL_PROTECT(LastAdminCalledProc)
 /proc/WrapAdminProcCall(datum/target, procname, list/arguments)
 	if(target && procname == "Del")
 		to_chat(usr, "Calling Del() is not allowed", confidential = TRUE)
+		lua_raise("Calling Del() is not allowed; use qdel()") // MONKESTATION EDIT
 		return
 
 	if(target != GLOBAL_PROC && !target.CanProcCall(procname))
 		to_chat(usr, "Proccall on [target.type]/proc/[procname] is disallowed!", confidential = TRUE)
+		lua_raise("Proccall on [target.type]/proc/[procname] is disallowed (CanProcCall)") // MONKESTATION EDIT
 		return
 
 	var/current_caller = GLOB.AdminProcCaller
@@ -199,6 +201,7 @@ GLOBAL_PROTECT(LastAdminCalledProc)
 
 	if(!is_remote_handler && current_caller && current_caller != user_identifier)
 		to_chat(usr, span_adminnotice("Another set of admin called procs are still running. Try again later."), confidential = TRUE)
+		lua_raise("Another set of admin called procs ([current_caller]) are still running; [procname]() was not called") // MONKESTATION EDIT
 		return
 
 	GLOB.LastAdminCalledProc = procname
@@ -216,9 +219,26 @@ GLOBAL_PROTECT(LastAdminCalledProc)
 		. = world.WrapAdminProcCall(target, procname, arguments)
 
 //adv proc call this, ya nerds
-/world/proc/WrapAdminProcCall(datum/target, procname, list/arguments)
+/world/proc/WrapAdminProcCall(datum/target, procname, list/arguments, lua_protected = FALSE)
+#ifndef DISABLE_DREAMLUAU
+	// MONKESTATION EDIT START - from Lua, catch the runtime here and report it: under byondapi world/Error gets a null
+	// exception with no message. This is below WrapAdminProcCall's lock bookkeeping, so the lock is still released.
+	if(!lua_protected && length(GLOB.lua_state_stack))
+		try
+			return WrapAdminProcCall(target, procname, arguments, TRUE)
+		catch(var/exception/error)
+			Error(error) // logs it like any runtime and fails the Lua call through lua_raise_runtime()
+			return
+	// MONKESTATION EDIT END
+#endif
 	if(target == GLOBAL_PROC)
-		return call("/proc/[procname]")(arglist(arguments))
+		// MONKESTATION EDIT START - callbacks pass their delegate as a proc path ("/proc/x"); admin tools pass a bare name.
+		// "/proc//proc/x" is a "bad proc" runtime, which made every SS13.await(SS13.global_proc, ...) fail.
+		var/proc_path = "[procname]"
+		if(copytext(proc_path, 1, 7) != "/proc/")
+			proc_path = "/proc/[proc_path]"
+		return call(proc_path)(arglist(arguments))
+		// MONKESTATION EDIT END
 	else if(target != world)
 		// monkestation start: anti-lag
 		if(isatom(target) && procname == "Shake")
