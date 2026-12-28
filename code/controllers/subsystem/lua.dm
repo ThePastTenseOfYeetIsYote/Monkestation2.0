@@ -156,6 +156,8 @@ SUBSYSTEM_DEF(lua)
 		var/datum/lua_state/state = state_ref.resolve()
 		if(!state)
 			continue
-		state.log_result(json_data)
+		// Called from world/Error, which can run inside non-sleeping contexts (signal handlers):
+		// log_result() can reach CHECK_TICK on large return value lists, so it must not block the caller.
+		INVOKE_ASYNC(state, TYPE_PROC_REF(/datum/lua_state, log_result), json_data)
 	return
 #endif
