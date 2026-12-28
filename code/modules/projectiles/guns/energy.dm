@@ -111,22 +111,39 @@
 	if(!ammo_type.len)
 		return
 	var/obj/projectile/exam_proj
+	var/list/mode_notes = list()
 	readout += "\nStandard models of this projectile weapon have [span_warning("[ammo_type.len] mode\s")]."
 	readout += "Our heroic interns have shown that one can theoretically stay standing after..."
 	if(projectile_damage_multiplier <= 0)
-		readout += "a theoretically infinite number of shots on [span_warning("every")] mode due to esoteric or nonexistent offensive potential."
+		readout += "- a theoretically infinite number of shots on [span_warning("every")] mode due to esoteric or nonexistent offensive potential."
 		return readout.Join("\n") // Sending over the singular string, rather than the whole list
 	for(var/obj/item/ammo_casing/energy/for_ammo as anything in ammo_type)
 		exam_proj = for_ammo.projectile_type
 		if(!ispath(exam_proj))
 			continue
 		if(initial(exam_proj.damage) > 0) // Don't divide by 0!!!!!
-			readout += "[span_warning("[HITS_TO_CRIT((initial(exam_proj.damage) * projectile_damage_multiplier) * for_ammo.pellets)] shot\s")] on [span_warning("[for_ammo.select_name]")] mode before collapsing from [initial(exam_proj.damage_type) == STAMINA ? "immense pain" : "their wounds"]."
-			if(initial(exam_proj.stamina) > 0) // In case a projectile does damage AND stamina damage (Energy Crossbow)
-				readout += "[span_warning("[HITS_TO_CRIT((initial(exam_proj.stamina) * projectile_damage_multiplier) * for_ammo.pellets)] shot\s")] on [span_warning("[for_ammo.select_name]")] mode before collapsing from immense pain."
-		else
-			readout += "a theoretically infinite number of shots on [span_warning("[for_ammo.select_name]")] mode."
+			readout += "- [span_warning("[HITS_TO_CRIT((initial(exam_proj.damage) * projectile_damage_multiplier) * for_ammo.pellets)] shot\s")] on [span_warning("[for_ammo.select_name]")] mode before collapsing from [initial(exam_proj.damage_type) == STAMINA ? "immense pain" : "their wounds"]."
+		if(initial(exam_proj.stamina) > 0) // In case a projectile does damage AND stamina damage (Energy Crossbow)
+			readout += "- [span_warning("[HITS_TO_CRIT((initial(exam_proj.stamina) * projectile_damage_multiplier) * for_ammo.pellets)] shot\s")] on [span_warning("[for_ammo.select_name]")] mode before collapsing from immense pain."
+		if(initial(exam_proj.damage) <= 0 && initial(exam_proj.stamina) <= 0)
+			readout += "- a theoretically infinite number of shots on [span_warning("[for_ammo.select_name]")] mode."
+		else if(for_ammo.pellets > 1)
+			var/list/pellet_totals = list()
+			if(initial(exam_proj.damage) > 0)
+				pellet_totals += "[span_warning("[round(initial(exam_proj.damage) * projectile_damage_multiplier * for_ammo.pellets, 0.01)] damage")] ([round(initial(exam_proj.damage) * projectile_damage_multiplier, 0.01)] per pellet)"
+			if(initial(exam_proj.stamina) > 0)
+				pellet_totals += "[span_warning("[round(initial(exam_proj.stamina) * projectile_damage_multiplier * for_ammo.pellets, 0.01)] stamina")] ([round(initial(exam_proj.stamina) * projectile_damage_multiplier, 0.01)] per pellet)"
+			mode_notes += "Each shot on [span_warning("[for_ammo.select_name]")] mode fires [span_warning("[for_ammo.pellets] pellets")], dealing [english_list(pellet_totals)] in total if every pellet lands."
+		if(cell && cell.maxcharge < INFINITY && for_ammo.e_cost > 0)
+			mode_notes += "A full [cell.name] holds [span_warning("[FLOOR(cell.maxcharge / for_ammo.e_cost, 1)] shot\s")] on [span_warning("[for_ammo.select_name]")] mode."
+		if(initial(exam_proj.armour_penetration) > 0)
+			mode_notes += "[span_warning("Ignores [initial(exam_proj.armour_penetration)]% of armor")] on [span_warning("[for_ammo.select_name]")] mode."
+		else if(initial(exam_proj.armour_penetration) < 0)
+			mode_notes += "[span_warning("Armor is [abs(initial(exam_proj.armour_penetration))]% more effective")] on [span_warning("[for_ammo.select_name]")] mode."
+		if(initial(exam_proj.weak_against_armour))
+			mode_notes += "[span_warning("Weak against armor")] on [span_warning("[for_ammo.select_name]")] mode, so armor is [ARMOR_WEAKENED_MULTIPLIER]x as effective."
 
+	readout += mode_notes
 	return readout.Join("\n") // Sending over the singular string, rather than the whole list
 
 /obj/item/gun/energy/proc/update_ammo_types()
@@ -173,6 +190,10 @@
 	if(ammo_type.len > 1 && can_select)
 		select_fire(user)
 	return ..()
+
+/obj/item/gun/energy/get_shots_ready()
+	var/obj/item/ammo_casing/energy/shot = ammo_type[select]
+	return cell ? FLOOR(cell.charge / shot.e_cost, 1) : 0
 
 /obj/item/gun/energy/can_shoot()
 	var/obj/item/ammo_casing/energy/shot = ammo_type[select]
@@ -324,18 +345,21 @@
 			playsound(user, E.fire_sound, 50, TRUE)
 			playsound(user, loaded_projectile.hitsound, 50, TRUE)
 			cell.use(E.e_cost)
+			update_appearance()
 			. = ""
 		else if(loaded_projectile.damage_type != BURN)
 			user.visible_message(span_danger("[user] tries to light [A.loc == user ? "[user.p_their()] [A.name]" : A] with [src], but only succeeds in utterly destroying it. Dumbass."))
 			playsound(user, E.fire_sound, 50, TRUE)
 			playsound(user, loaded_projectile.hitsound, 50, TRUE)
 			cell.use(E.e_cost)
+			update_appearance()
 			qdel(A)
 			. = ""
 		else
 			playsound(user, E.fire_sound, 50, TRUE)
 			playsound(user, loaded_projectile.hitsound, 50, TRUE)
 			cell.use(E.e_cost)
+			update_appearance()
 			. = span_danger("[user] casually lights [A.loc == user ? "[user.p_their()] [A.name]" : A] with [src]. Damn.")
 
 /obj/item/gun/energy/proc/instant_recharge()

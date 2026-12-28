@@ -139,6 +139,11 @@
 		phase_emitter = null
 		update_appearance()
 
+/obj/item/gun/microfusion/get_shots_ready()
+	if(!cell || !phase_emitter || !microfusion_lens)
+		return 0
+	return FLOOR(cell.charge / (microfusion_lens.e_cost + extra_power_usage), 1)
+
 /obj/item/gun/microfusion/can_shoot()
 	return !QDELETED(cell) ? (cell.charge >= (microfusion_lens.e_cost + extra_power_usage)) : FALSE
 
@@ -218,18 +223,21 @@
 			playsound(user, microfusion_lens.fire_sound, 50, TRUE)
 			playsound(user, loaded_projectile.hitsound, 50, TRUE)
 			cell.use(microfusion_lens.e_cost + extra_power_usage)
+			update_appearance()
 			. = ""
 		else if(loaded_projectile.damage_type != BURN)
 			user.visible_message(span_danger("[user] tries to light [to_ignite.loc == user ? "[user.p_their()] [to_ignite.name]" : to_ignite] with [src], but only succeeds in utterly destroying it. Dumbass."))
 			playsound(user, microfusion_lens.fire_sound, 50, TRUE)
 			playsound(user, loaded_projectile.hitsound, 50, TRUE)
 			cell.use(microfusion_lens.e_cost + extra_power_usage)
+			update_appearance()
 			qdel(to_ignite)
 			. = ""
 		else
 			playsound(user, microfusion_lens.fire_sound, 50, TRUE)
 			playsound(user, loaded_projectile.hitsound, 50, TRUE)
 			cell.use(microfusion_lens.e_cost + extra_power_usage)
+			update_appearance()
 			. = span_danger("[user] casually lights [to_ignite.loc == user ? "[user.p_their()] [to_ignite.name]" : to_ignite] with [src]. Damn.")
 
 /obj/item/gun/microfusion/attackby(obj/item/attacking_item, mob/user, list/modifiers, list/attack_modifiers)
@@ -526,20 +534,41 @@
 	// Make sure there is something to actually retrieve
 	if(!microfusion_lens)
 		return
-	var/obj/projectile/exam_proj
 	readout += "Our heroic interns have shown that one can theoretically stay standing after..."
-	exam_proj = initial(microfusion_lens?.projectile_type)
+	// Builds a preview lens to simulate the effects of the gun without actually firing it. Without it, if i attach a lance induction cartridge to a microfusion the damage won't update.
+	var/obj/item/ammo_casing/energy/laser/microfusion/preview_lens = new(null)
+	preview_lens.pellets = microfusion_lens.pellets
+	for(var/obj/item/microfusion_gun_attachment/attachment as anything in attachments)
+		attachment.process_fire(src, preview_lens)
+	var/obj/projectile/exam_proj = preview_lens.loaded_projectile
 
-	if(!istype(exam_proj))
+	if(!exam_proj)
+		qdel(preview_lens)
 		return readout.Join("\n")
 
 	if(exam_proj.damage > 0) // Don't divide by 0!!!!!
 		readout += "[span_warning("[HITS_TO_CRIT(exam_proj.damage * microfusion_lens.pellets)] shot\s")] on [span_warning("[microfusion_lens.select_name]")] mode before collapsing from [exam_proj.damage_type == STAMINA ? "immense pain" : "their wounds"]."
-		if(exam_proj.stamina > 0) // In case a projectile does damage AND stamina damage (Energy Crossbow)
-			readout += "[span_warning("[HITS_TO_CRIT(exam_proj.stamina * microfusion_lens.pellets)] shot\s")] on [span_warning("[microfusion_lens.select_name]")] mode before collapsing from immense pain."
-	else
+	if(exam_proj.stamina > 0) // In case a projectile does damage AND stamina damage (Energy Crossbow)
+		readout += "[span_warning("[HITS_TO_CRIT(exam_proj.stamina * microfusion_lens.pellets)] shot\s")] on [span_warning("[microfusion_lens.select_name]")] mode before collapsing from immense pain."
+	if(exam_proj.damage <= 0 && exam_proj.stamina <= 0)
 		readout += "a theoretically infinite number of shots on [span_warning("[microfusion_lens.select_name]")] mode."
+	else if(microfusion_lens.pellets > 1)
+		var/list/pellet_totals = list()
+		if(exam_proj.damage > 0)
+			pellet_totals += "[span_warning("[round(exam_proj.damage * microfusion_lens.pellets, 0.01)] damage")] ([round(exam_proj.damage, 0.01)] per pellet)"
+		if(exam_proj.stamina > 0)
+			pellet_totals += "[span_warning("[round(exam_proj.stamina * microfusion_lens.pellets, 0.01)] stamina")] ([round(exam_proj.stamina, 0.01)] per pellet)"
+		readout += "Each shot on [span_warning("[microfusion_lens.select_name]")] mode fires [span_warning("[microfusion_lens.pellets] pellets")], dealing [english_list(pellet_totals)] in total if every pellet lands."
+	if(cell && cell.maxcharge < INFINITY && microfusion_lens.e_cost + extra_power_usage > 0)
+		readout += "A full [cell.name] holds [span_warning("[FLOOR(cell.maxcharge / (microfusion_lens.e_cost + extra_power_usage), 1)] shot\s")] on [span_warning("[microfusion_lens.select_name]")] mode."
+	if(exam_proj.armour_penetration > 0)
+		readout += "[span_warning("Ignores [exam_proj.armour_penetration]% of armor")] on [span_warning("[microfusion_lens.select_name]")] mode."
+	else if(exam_proj.armour_penetration < 0)
+		readout += "[span_warning("Armor is [abs(exam_proj.armour_penetration)]% more effective")] on [span_warning("[microfusion_lens.select_name]")] mode."
+	if(exam_proj.weak_against_armour)
+		readout += "[span_warning("Weak against armor")] on [span_warning("[microfusion_lens.select_name]")] mode, so armor is [ARMOR_WEAKENED_MULTIPLIER]x as effective."
 
+	qdel(preview_lens)
 	return readout.Join("\n") // Sending over the singular string, rather than the whole list
 
 /obj/item/gun/microfusion/proc/update_microfusion_lens()
