@@ -26,7 +26,8 @@
 	return turf ? "[turf.x],[turf.y],[turf.z]" : "nullspace"
 
 /// `value` as something json_encode() can take: lists are converted (to a depth and size limit), datums become lua_describe_ref() strings.
-/proc/lua_json(value, depth = 0)
+/// `max_depth` and `max_items` override the file defaults (LUA_JSON_DEPTH / LUA_JSON_ITEMS) for one call.
+/proc/lua_json(value, depth = 0, max_depth = LUA_JSON_DEPTH, max_items = LUA_JSON_ITEMS)
 	if(isnull(value) || isnum(value) || istext(value))
 		return value
 	if(isweakref(value))
@@ -36,7 +37,7 @@
 			return "<deleted>"
 	if(islist(value))
 		var/list/the_list = value
-		if(depth >= LUA_JSON_DEPTH)
+		if(depth >= max_depth)
 			return "<list of [length(the_list)]>"
 		var/is_assoc = FALSE
 		for(var/key in the_list)
@@ -46,16 +47,16 @@
 		var/list/out = list()
 		var/count = 0
 		for(var/key in the_list)
-			if(++count > LUA_JSON_ITEMS)
+			if(++count > max_items)
 				if(is_assoc)
-					out["..."] = "[length(the_list) - LUA_JSON_ITEMS] more"
+					out["..."] = "[length(the_list) - max_items] more"
 				else
-					out += "... [length(the_list) - LUA_JSON_ITEMS] more"
+					out += "... [length(the_list) - max_items] more"
 				break
 			if(is_assoc)
-				out[istext(key) ? key : "[lua_json(key, LUA_JSON_DEPTH)]"] = isnum(key) ? null : lua_json(the_list[key], depth + 1)
+				out[istext(key) ? key : "[lua_json(key, max_depth, max_depth, max_items)]"] = isnum(key) ? null : lua_json(the_list[key], depth + 1, max_depth, max_items)
 			else
-				out += list(lua_json(key, depth + 1))
+				out += list(lua_json(key, depth + 1, max_depth, max_items))
 		return out
 	if(ispath(value))
 		return "[value]"
@@ -294,6 +295,43 @@ GLOBAL_LIST_EMPTY(lua_chat_watch)
 /// Stops keeping chat for `target`.
 /proc/_unwatch_chat(mob/target)
 	GLOB.lua_chat_watch -= REF(target)
+
+/// Resolves a "[0x...]" ref text to its datum, or null. Read-only; the lua topic only answers localhost.
+/proc/lua_resolve_ref(ref_text)
+	if(!istext(ref_text) || !length(ref_text))
+		return null
+	var/datum/thing = locate(ref_text)
+	return istype(thing) ? thing : null
+
+/// TRUE for the JSON-ish truthy values the topic actions accept (1, "1", "true", ...); FALSE for everything else.
+/proc/lua_json_bool(value)
+	if(isnum(value))
+		return value != 0
+	if(istext(value))
+		return lowertext(value) in list("1", "true", "yes", "on")
+	return FALSE
+
+/// Log files (relative to GLOB.log_directory) the lua topic's logs/mark/sincemark actions may read.
+/proc/lua_log_files()
+	return list("runtime.log", "game.log", "attack.log", "admin.log", "debug.log")
+
+/// Build metadata for tooling replies: game name, git commit and date when available.
+/proc/lua_build_info()
+	return list(
+		"game" = GLOB.game_version,
+		"commit" = GLOB.revdata?.commit,
+		"date" = GLOB.revdata?.date,
+	)
+
+#ifndef DISABLE_DREAMLUAU
+/// The /datum/lua_state whose Lua is running now (innermost of GLOB.lua_state_stack), or null outside Lua calls.
+/proc/lua_current_state()
+	var/list/stack = GLOB.lua_state_stack
+	if(!length(stack))
+		return null
+	var/datum/weakref/state_ref = stack[length(stack)]
+	return state_ref?.resolve()
+#endif
 
 #undef LUA_JSON_DEPTH
 #undef LUA_JSON_ITEMS

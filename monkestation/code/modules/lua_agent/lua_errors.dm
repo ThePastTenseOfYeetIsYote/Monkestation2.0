@@ -1,6 +1,8 @@
 /// Message of the error that lua_raise() raised for the Lua call running now, until the outermost Lua call returns to DM.
 GLOBAL_VAR(lua_pending_error)
 GLOBAL_PROTECT(lua_pending_error)
+/// Machine-readable code of the pending error (see lua_raise()); "lua_error" when unset.
+GLOBAL_VAR(lua_pending_error_code)
 
 /**
  * Makes the Lua code that is running now fail with `message`.
@@ -12,14 +14,18 @@ GLOBAL_PROTECT(lua_pending_error)
  * When the outermost Lua call returns to DM, /datum/lua_state/proc/finish_call() restores the limit and
  * replaces the message with this one, keeping the traceback of where Lua stopped. Only the first error is kept.
  *
+ * `code` is a machine-readable error code ("no_such_var", "refused_write", ...) carried into the result and
+ * the state feed so callers can branch on it instead of parsing the message.
+ *
  * Returns TRUE if Lua code was running, FALSE (and does nothing) otherwise.
  */
-/proc/lua_raise(message)
+/proc/lua_raise(message, code = "lua_error")
 #ifndef DISABLE_DREAMLUAU
 	if(!length(GLOB.lua_state_stack))
 		return FALSE
 	if(isnull(GLOB.lua_pending_error))
 		GLOB.lua_pending_error = "[message]"
+		GLOB.lua_pending_error_code = code
 		DREAMLUAU_SET_EXECUTION_LIMIT_MILLIS(0)
 	return TRUE
 #else
@@ -39,7 +45,7 @@ GLOBAL_PROTECT(lua_pending_error)
 	var/datum/lua_state/state = state_ref.resolve()
 	if(state?.supress_runtimes)
 		return
-	lua_raise("DM runtime: [description]")
+	lua_raise("DM runtime: [description]", "dm_runtime")
 #endif
 
 /// The procs on the call stack from `frame` up, as "/proc/a (file.dm:12) <- /datum/b/proc/c (file.dm:40)", up to the Lua wrapper that called them.
@@ -66,14 +72,16 @@ GLOBAL_PROTECT(lua_pending_error)
 	if(isnull(GLOB.lua_pending_error))
 		return result
 	var/message = GLOB.lua_pending_error
+	var/code = GLOB.lua_pending_error_code || "lua_error"
 	var/lua_message = result["message"]
 	if(result["status"] == "error" && istext(lua_message))
 		var/traceback_start = findtext(lua_message, "\nstack traceback:")
 		if(traceback_start)
 			message += copytext(lua_message, traceback_start)
-	. = list("status" = "error", "message" = message, "name" = result["name"])
+	. = list("status" = "error", "message" = message, "name" = result["name"], "code" = code)
 	if(!length(GLOB.lua_state_stack))
 		GLOB.lua_pending_error = null
+		GLOB.lua_pending_error_code = null
 		SSlua.apply_execution_limit()
 
 /// Sets dreamluau's execution limit from the LUA_EXECUTION_LIMIT config entry (seconds, 0 = no limit).

@@ -182,12 +182,12 @@ GLOBAL_PROTECT(LastAdminCalledProc)
 /proc/WrapAdminProcCall(datum/target, procname, list/arguments)
 	if(target && procname == "Del")
 		to_chat(usr, "Calling Del() is not allowed", confidential = TRUE)
-		lua_raise("Calling Del() is not allowed; use qdel()") // MONKESTATION EDIT
+		lua_raise("Calling Del() is not allowed; use qdel()", "refused_call") // MONKESTATION EDIT
 		return
 
 	if(target != GLOBAL_PROC && !target.CanProcCall(procname))
 		to_chat(usr, "Proccall on [target.type]/proc/[procname] is disallowed!", confidential = TRUE)
-		lua_raise("Proccall on [target.type]/proc/[procname] is disallowed (CanProcCall)") // MONKESTATION EDIT
+		lua_raise("Proccall on [target.type]/proc/[procname] is disallowed (CanProcCall)", "refused_call") // MONKESTATION EDIT
 		return
 
 	var/current_caller = GLOB.AdminProcCaller
@@ -201,7 +201,7 @@ GLOBAL_PROTECT(LastAdminCalledProc)
 
 	if(!is_remote_handler && current_caller && current_caller != user_identifier)
 		to_chat(usr, span_adminnotice("Another set of admin called procs are still running. Try again later."), confidential = TRUE)
-		lua_raise("Another set of admin called procs ([current_caller]) are still running; [procname]() was not called") // MONKESTATION EDIT
+		lua_raise("Another set of admin called procs ([current_caller]) are still running; [procname]() was not called", "proccall_busy") // MONKESTATION EDIT
 		return
 
 	GLOB.LastAdminCalledProc = procname

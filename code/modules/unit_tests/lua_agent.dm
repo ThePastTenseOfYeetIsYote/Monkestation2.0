@@ -139,3 +139,184 @@ return 7, fields"}))
 	_unwatch_chat(listener)
 	TEST_ASSERT_EQUAL(length(lines), 1, "one line recorded")
 	TEST_ASSERT(findtext(lines[1], "You have to remove your headgear first!"), "the line without html: [lines[1]]")
+
+/// Error replies carry machine-readable codes, and run replies carry channel/time/build metadata.
+/datum/unit_test/lua_error_codes
+
+/datum/unit_test/lua_error_codes/Run()
+#ifndef DISABLE_DREAMLUAU
+	if(!DREAMLUAU_EXISTS || SSlua.initialized != TRUE)
+		TEST_NOTICE(src, "dreamluau is not loaded, skipping")
+		return
+	var/datum/world_topic/lua/topic = new
+	topic.addr = "127.0.0.1"
+	var/list/reply = topic.Run(list("lua" = "run", "state" = "unit test codes", "code" = "return dm.global_procs.zz_unit_test_no_such_proc()"))
+	TEST_ASSERT_EQUAL(reply["status"], "error", "a missing proc fails the run")
+	TEST_ASSERT_EQUAL(reply["code"], "no_such_proc", "the reply carries the error code")
+	reply = topic.Run(list("lua" = "run", "state" = "unit test codes", "code" = "local probe = dm.new(\"/datum/unit_test_lua_probe\")\nreturn probe.zz_missing_var"))
+	TEST_ASSERT_EQUAL(reply["code"], "no_such_var", "a missing var read carries its code")
+	reply = topic.Run(list("lua" = "snapshot", "ref" = "[0x9999999]"))
+	TEST_ASSERT(!reply["ok"], "an unknown ref fails")
+	TEST_ASSERT_EQUAL(reply["code"], "no_such_ref", "unknown ref code")
+	reply = topic.Run(list("lua" = "logs", "file" = "../../secret.txt"))
+	TEST_ASSERT_EQUAL(reply["code"], "bad_log_file", "log files are whitelisted")
+	reply = topic.Run(list("lua" = "zz_no_such_action"))
+	TEST_ASSERT_EQUAL(reply["code"], "unknown_action", "unknown action code")
+	reply = topic.Run(list("lua" = "run", "state" = "unit test codes", "as_ckey" = "zz_no_such_ckey", "code" = "return 1"))
+	TEST_ASSERT(!reply["ok"], "as_ckey with an unknown ckey fails")
+	TEST_ASSERT(reply["code"] in list("no_such_player", "as_ckey_disabled"), "as_ckey refusal code: [reply["code"]]")
+	reply = topic.Run(list("lua" = "run", "state" = "unit test codes", "code" = "return 1"))
+	TEST_ASSERT_EQUAL(reply["channel"], "topic-userless", "the reply labels its channel")
+	TEST_ASSERT_NOTNULL(reply["world_time"], "the reply carries world_time")
+	TEST_ASSERT_NOTNULL(reply["build"], "the reply carries build metadata")
+	topic.Run(list("lua" = "reset", "state" = "unit test codes"))
+#endif
+
+/// The structured read actions: snapshot, find, mobs, and the mark/sincemark roundtrip.
+/datum/unit_test/lua_topic_actions
+
+/datum/unit_test/lua_topic_actions/Run()
+#ifndef DISABLE_DREAMLUAU
+	if(!DREAMLUAU_EXISTS || SSlua.initialized != TRUE)
+		TEST_NOTICE(src, "dreamluau is not loaded, skipping")
+		return
+	var/datum/world_topic/lua/topic = new
+	topic.addr = "127.0.0.1"
+
+	var/datum/unit_test_lua_probe/probe = new
+	var/list/reply = topic.Run(list("lua" = "snapshot", "ref" = REF(probe)))
+	TEST_ASSERT(reply["ok"], "snapshot: [reply["error"]]")
+	var/list/snap = reply["snapshot"]
+	TEST_ASSERT_EQUAL(snap["ref"], REF(probe), "snapshot ref")
+	TEST_ASSERT_EQUAL(snap["type"], "/datum/unit_test_lua_probe", "snapshot type")
+	qdel(probe)
+
+	var/obj/item/wrench/wrench = allocate(__IMPLIED_TYPE__)
+	reply = topic.Run(list("lua" = "snapshot", "ref" = REF(wrench)))
+	snap = reply["snapshot"]
+	TEST_ASSERT_EQUAL(snap["ref"], REF(wrench), "atom snapshot ref")
+	TEST_ASSERT_NOTNULL(snap["pos"], "atom snapshot pos")
+
+	var/mob/living/carbon/human/consistent/person = allocate(__IMPLIED_TYPE__)
+	person.name = "Lua Action Mob"
+	reply = topic.Run(list("lua" = "snapshot", "ref" = REF(person)))
+	snap = reply["snapshot"]
+	TEST_ASSERT_NOTNULL(snap["health"], "mob snapshot health")
+	TEST_ASSERT_NOTNULL(snap["stat_name"], "mob snapshot stat name")
+	reply = topic.Run(list("lua" = "mobs", "query" = "Lua Action Mob"))
+	TEST_ASSERT(reply["ok"], "mobs: [reply["error"]]")
+	TEST_ASSERT(reply["total"] >= 1, "mobs finds the allocated mob")
+
+	reply = topic.Run(list("lua" = "snapshot", "ref" = REF(run_loc_floor_bottom_left)))
+	snap = reply["snapshot"]
+	TEST_ASSERT_NOTNULL(snap["air"], "turf snapshot air")
+
+	reply = topic.Run(list("lua" = "find", "query" = "wrench", "base" = "/obj/item"))
+	TEST_ASSERT(reply["ok"], "find: [reply["error"]]")
+	TEST_ASSERT(length(reply["results"]), "find returns results")
+
+	// mark / sincemark roundtrip
+	reply = topic.Run(list("lua" = "run", "state" = "unit test marks", "code" = "print(\"before\")"))
+	TEST_ASSERT(reply["ok"], "run before mark")
+	reply = topic.Run(list("lua" = "mark", "state" = "unit test marks", "name" = "t1"))
+	TEST_ASSERT(reply["ok"], "mark: [reply["error"]]")
+	reply = topic.Run(list("lua" = "run", "state" = "unit test marks", "code" = "print(\"after\")"))
+	reply = topic.Run(list("lua" = "sincemark", "state" = "unit test marks", "name" = "t1"))
+	TEST_ASSERT(reply["ok"], "sincemark: [reply["error"]]")
+	var/found_after = FALSE
+	var/found_before = FALSE
+	for(var/list/entry as anything in reply["output"])
+		if(entry["status"] == "print" && entry["message"] == "after")
+			found_after = TRUE
+		if(entry["status"] == "print" && entry["message"] == "before")
+			found_before = TRUE
+	TEST_ASSERT(found_after, "sincemark returns what was printed after the mark")
+	TEST_ASSERT(!found_before, "sincemark does not return entries from before the mark")
+	TEST_ASSERT_NOTNULL(reply["logs"], "sincemark returns a logs section")
+	reply = topic.Run(list("lua" = "sincemark", "state" = "unit test marks", "name" = "zz_no_such_mark"))
+	TEST_ASSERT_EQUAL(reply["code"], "no_such_mark", "unknown mark code")
+	topic.Run(list("lua" = "reset", "state" = "unit test marks"))
+#endif
+
+/// watch forwards a signal into the state feed as an event; unwatch removes it.
+/datum/unit_test/lua_watch_events
+
+/datum/unit_test/lua_watch_events/Run()
+#ifndef DISABLE_DREAMLUAU
+	if(!DREAMLUAU_EXISTS || SSlua.initialized != TRUE)
+		TEST_NOTICE(src, "dreamluau is not loaded, skipping")
+		return
+	var/datum/world_topic/lua/topic = new
+	topic.addr = "127.0.0.1"
+	var/list/reply = topic.Run(list("lua" = "run", "state" = "unit test watch", "code" = "return 1"))
+	TEST_ASSERT(reply["ok"], "run: [reply["error"]]")
+	var/datum/unit_test_lua_probe/probe = new
+	reply = topic.Run(list("lua" = "watch", "state" = "unit test watch", "ref" = REF(probe), "signal" = "parent_qdeleting"))
+	TEST_ASSERT(reply["ok"], "watch: [reply["error"]]")
+	qdel(probe)
+	reply = topic.Run(list("lua" = "poll", "state" = "unit test watch", "since" = 0))
+	var/found_event = FALSE
+	for(var/list/entry as anything in reply["output"])
+		if(entry["status"] == "event" && entry["signal"] == "parent_qdeleting")
+			found_event = TRUE
+	TEST_ASSERT(found_event, "the qdel produced an event entry: [json_encode(reply["output"])]")
+	reply = topic.Run(list("lua" = "unwatch", "state" = "unit test watch", "all" = TRUE))
+	TEST_ASSERT(reply["ok"], "unwatch all: [reply["error"]]")
+	topic.Run(list("lua" = "reset", "state" = "unit test watch"))
+#endif
+
+/// The var-edit journal records Lua var writes on the feed, and rollback restores the old values.
+/datum/unit_test/lua_journal_rollback
+
+/datum/unit_test/lua_journal_rollback/Run()
+#ifndef DISABLE_DREAMLUAU
+	if(!DREAMLUAU_EXISTS || SSlua.initialized != TRUE)
+		TEST_NOTICE(src, "dreamluau is not loaded, skipping")
+		return
+	var/datum/world_topic/lua/topic = new
+	topic.addr = "127.0.0.1"
+	var/list/reply = topic.Run(list("lua" = "run", "state" = "unit test journal", "journal" = TRUE, "code" = {"probe = dm.new(\"/datum/unit_test_lua_probe\")
+probe.probe_value = 7
+return probe.probe_value"}))
+	TEST_ASSERT_EQUAL(reply["status"], "finished", "journaled run: [reply["message"]]")
+	var/found_journal = FALSE
+	for(var/list/entry as anything in reply["output"])
+		if(entry["status"] == "journal")
+			found_journal = TRUE
+	TEST_ASSERT(found_journal, "the var write is journaled: [json_encode(reply["output"])]")
+	reply = topic.Run(list("lua" = "rollback", "state" = "unit test journal"))
+	TEST_ASSERT(reply["ok"], "rollback: [reply["error"]]")
+	TEST_ASSERT_EQUAL(reply["restored"], 1, "one edit restored")
+	reply = topic.Run(list("lua" = "run", "state" = "unit test journal", "code" = "return probe.probe_value"))
+	TEST_ASSERT_EQUAL(reply["return_values"][1], 42, "rollback restored the old value")
+	topic.Run(list("lua" = "reset", "state" = "unit test journal"))
+#endif
+
+/// lua_json's depth/item limits are parameterizable; lua_resolve_ref roundtrips; lua_json_bool reads JSON-ish truth.
+/datum/unit_test/lua_snapshot_helpers
+
+/datum/unit_test/lua_snapshot_helpers/Run()
+	var/list/deep = list("l1" = list("l2" = list("l3" = list("l4" = list("l5" = "bottom")))))
+	var/list/json = lua_json(deep)
+	TEST_ASSERT_EQUAL(json["l1"]["l2"]["l3"]["l4"], "<list of 1>", "lua_json cuts at the default depth")
+	json = lua_json(deep, 0, 6, 200)
+	TEST_ASSERT_EQUAL(json["l1"]["l2"]["l3"]["l4"]["l5"], "bottom", "lua_json with a raised depth reaches the bottom")
+	var/list/many = list()
+	for(var/i in 1 to 300)
+		many += i
+	json = lua_json(many)
+	TEST_ASSERT_EQUAL(length(json), 201, "lua_json caps items at 200 plus the marker")
+	json = lua_json(many, 0, 4, 10)
+	TEST_ASSERT_EQUAL(length(json), 11, "lua_json with max_items 10 caps at 10 plus the marker")
+
+	var/datum/unit_test_lua_probe/probe = new
+	TEST_ASSERT_EQUAL(lua_resolve_ref(REF(probe)), probe, "lua_resolve_ref resolves a ref back to the same datum")
+	TEST_ASSERT_NULL(lua_resolve_ref("[0x9999999]"), "lua_resolve_ref returns null for an unknown ref")
+	TEST_ASSERT_NULL(lua_resolve_ref(null), "lua_resolve_ref returns null for null")
+	qdel(probe)
+
+	TEST_ASSERT_EQUAL(lua_json_bool(1), TRUE, "lua_json_bool(1)")
+	TEST_ASSERT_EQUAL(lua_json_bool("true"), TRUE, "lua_json_bool(\"true\")")
+	TEST_ASSERT_EQUAL(lua_json_bool(0), FALSE, "lua_json_bool(0)")
+	TEST_ASSERT_EQUAL(lua_json_bool("false"), FALSE, "lua_json_bool(\"false\")")
+	TEST_ASSERT_EQUAL(lua_json_bool(null), FALSE, "lua_json_bool(null)")

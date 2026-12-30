@@ -11,3 +11,8 @@ LUA_PATH lua/?.luau
 ## Seconds a Lua call may run before it fails with "execution limit reached". 0 or unset = no limit:
 ## an endless loop then freezes the server until it is killed.
 LUA_EXECUTION_LIMIT 30
+
+## Allow the localhost Lua world topic to run code as a connected player's mob (run action field "as_ckey"),
+## so checks that look at usr.client pass. Local development tooling only; the topic answers 127.0.0.1 alone
+## and every such run is logged to debug.log.
+LUA_TOPIC_AS_CKEY 1

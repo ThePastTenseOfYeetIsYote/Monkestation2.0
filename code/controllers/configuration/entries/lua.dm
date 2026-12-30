@@ -11,4 +11,10 @@
 	integer = FALSE
 	min_val = 0
 	protection = CONFIG_ENTRY_LOCKED
+
+/// Allows the localhost Lua world topic to run code as a connected player's mob (run action field "as_ckey").
+/// Local development tooling only: the topic answers 127.0.0.1 alone, and every such run is logged.
+/datum/config_entry/flag/lua_topic_as_ckey
+	default = FALSE
+	protection = CONFIG_ENTRY_LOCKED
 // MONKESTATION ADDITION END

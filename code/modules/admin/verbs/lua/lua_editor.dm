@@ -124,6 +124,7 @@
 /datum/lua_editor/proc/run_code(code)
 	var/ckey = usr.ckey
 	current_state.ckey_last_runner = ckey
+	current_state.current_channel = "editor-admin" // MONKESTATION EDIT - feed entries record which channel ran them
 	var/result = current_state.load_script(code)
 	var/index_with_result = current_state.log_result(result)
 	if(result["status"] == "error")

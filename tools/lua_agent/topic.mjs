@@ -26,6 +26,19 @@ export function encodeRequest(query) {
  */
 export function decodeReply(buffer) {
   if (buffer.length < 4) return { done: false };
+  if (buffer[0] === 0x00 && buffer[1] === 0xa0) {
+    // Oversized reply: BYOND sends replies over 65535 bytes as a 0x00a0 packet instead of 0x0083. The lua topic
+    // caps its replies at 60000 bytes, so this should not happen for it; decode a string payload best-effort
+    // (same layout as 0x0083, unverified) and fail loudly otherwise.
+    const size = buffer.readUInt16BE(2);
+    if (buffer.length < 4 + size) return { done: false };
+    const data = buffer.subarray(4, 4 + size);
+    if (data[0] === 0x06) {
+      const end = data.indexOf(0, 1);
+      return { done: true, value: data.subarray(1, end === -1 ? data.length : end).toString("utf8") };
+    }
+    throw new Error(`oversized 0x00a0 reply packet (${size} bytes, type 0x${(data[0] ?? 0).toString(16)}); the lua topic caps replies at 60000 bytes - narrow the query`);
+  }
   if (buffer[0] !== 0x00 || buffer[1] !== 0x83) throw new Error(`not a topic reply (starts ${buffer.subarray(0, 2).toString("hex")})`);
   const size = buffer.readUInt16BE(2);
   if (buffer.length < 4 + size) return { done: false };

@@ -44,6 +44,11 @@
 		// Monkestation edit end
 	if (input["format"] == "json")
 		. = json_encode(.)
+		// MONKESTATION EDIT START - one topic reply packet holds 65535 bytes; bigger replies arrive as a different
+		// packet type that clients may not read. Refuse instead of sending an unreadable reply.
+		if(length(.) > 60000)
+			. = json_encode(list("ok" = FALSE, "error" = "reply exceeded 60000 characters; narrow the query", "code" = "reply_too_large"))
+		// MONKESTATION EDIT END
 	else if(islist(.))
 		. = list2params(.)
 

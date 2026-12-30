@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { decodeReply, encodeRequest, jsonQuery, MAX_QUERY_BYTES, topic } from "../topic.mjs";
-import { formatEntry, splitForUpload } from "../lua.mjs";
+import { formatEntry, parseArgs, splitForUpload } from "../lua.mjs";
 
 const LUA_MJS = fileURLToPath(new URL("../lua.mjs", import.meta.url));
 
@@ -148,4 +148,59 @@ test("lua.mjs uploads code too long for one packet, then runs the upload", async
   assert.equal(received.upload, code);
   assert.equal(received.run.code, undefined);
   assert.ok(received.run.upload);
+});
+
+test("feed entries carry error codes, and event/journal entries print readably", () => {
+  assert.equal(formatEntry({ status: "error", name: "input", message: "boom", code: "no_such_var" }), "ERROR (input) [no_such_var]: boom");
+  assert.equal(formatEntry({ status: "error", name: "input", message: "boom" }), "ERROR (input): boom");
+  assert.equal(
+    formatEntry({ status: "event", signal: "atom_explode", source: "/obj/item [0x1]", args: [1], time: 42 }),
+    "EVENT atom_explode from /obj/item [0x1] args=[1] (t=42)",
+  );
+  assert.equal(
+    formatEntry({ status: "journal", target: "/obj/item [0x1]", var: "anchored", old: 0, new: 1 }),
+    "JOURNAL /obj/item [0x1].anchored: 0 -> 1",
+  );
+});
+
+test("oversized 0x00a0 replies decode best-effort and fail loudly otherwise", () => {
+  const text = Buffer.from('{"ok":1}\0', "utf8");
+  const packet = Buffer.alloc(4 + 1 + text.length);
+  packet.writeUInt16BE(0x00a0, 0);
+  packet.writeUInt16BE(1 + text.length, 2);
+  packet[4] = 0x06;
+  text.copy(packet, 5);
+  assert.deepEqual(decodeReply(packet.subarray(0, 6)), { done: false });
+  assert.deepEqual(decodeReply(packet), { done: true, value: '{"ok":1}' });
+  const weird = Buffer.from([0x00, 0xa0, 0x00, 0x02, 0x99, 0x00]);
+  assert.throws(() => decodeReply(weird), /oversized 0x00a0/);
+});
+
+test("parseArgs understands the call command", () => {
+  const opt = parseArgs(["call", "snapshot", '{"ref":"[0x1]"}', "--port", "1234"]);
+  assert.equal(opt.command, "call");
+  assert.equal(opt.action, "snapshot");
+  assert.equal(opt.callFields, '{"ref":"[0x1]"}');
+  assert.equal(opt.port, 1234);
+  assert.equal(parseArgs(["call", "selftest"]).callFields, "{}");
+});
+
+test("lua.mjs call sends the action with its JSON fields and prints the reply as JSON", async t => {
+  const queries = [];
+  const port = await fakeServer(t, query => {
+    const fields = fieldsOf(query);
+    queries.push(fields);
+    return JSON.stringify({ ok: true, action: fields.action, echo: fields });
+  });
+  const result = await runCli(t, ["call", "mark", '{"name":"smoke"}', "--port", String(port)]);
+  assert.equal(result.code, 0);
+  assert.equal(result.stderr, "");
+  const reply = JSON.parse(result.stdout);
+  assert.equal(reply.action, "mark");
+  assert.equal(reply.echo.name, "smoke");
+  assert.equal(queries[0].action, "mark");
+  const port2 = await fakeServer(t, () => JSON.stringify({ ok: false, error: "nope", code: "no_such_mark" }));
+  const failed = await runCli(t, ["call", "sincemark", "--port", String(port2)]);
+  assert.equal(failed.code, 1);
+  assert.equal(JSON.parse(failed.stdout).code, "no_such_mark");
 });

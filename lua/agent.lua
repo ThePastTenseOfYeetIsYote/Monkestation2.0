@@ -254,4 +254,123 @@ function agent.click(who, target, params)
 	end)
 end
 
+-- ---- structured snapshots and diffs (LLM tooling)
+
+-- agent.snapshot builds a plain Lua table by reading vars and calling procs directly. It deliberately does NOT
+-- convert DM lists with list.to_table: on older dreamluau, converting lists that hold numbers or built-in lists
+-- can crash the server. For a full picture (air gases, contents, arbitrary vars) use the topic's "snapshot"
+-- action, which builds the JSON server-side.
+local function snapshot_ref_name(thing)
+	if thing == nil then
+		return nil
+	end
+	local out = { ref = G.REF(thing), type = tostring(thing.type) }
+	local name = agent.get(thing, "name", nil)
+	if name ~= nil then
+		out.name = tostring(name)
+	end
+	return out
+end
+
+-- snapshot(thing, vars?): structured table of one object; vars is an optional array of extra var names to read.
+function agent.snapshot(thing, vars)
+	if thing == nil then
+		return nil
+	end
+	local out = snapshot_ref_name(thing)
+	out.pos = agent.pos(thing)
+	local area = agent.area(thing)
+	if area ~= nil then
+		out.area = tostring(agent.get(area, "name", nil) or area.type)
+	end
+	if agent.istype(thing, "/mob/living") then
+		out.ckey = agent.get(thing, "ckey", nil)
+		out.stat = agent.get(thing, "stat", nil)
+		out.health = agent.get(thing, "health", nil)
+		out.max_health = agent.get(thing, "maxHealth", nil)
+		if agent.has_proc(thing, "getBruteLoss") then
+			out.brute = thing:getBruteLoss()
+			out.burn = thing:getFireLoss()
+			out.tox = thing:getToxLoss()
+			out.oxy = thing:getOxyLoss()
+		end
+		if agent.has_proc(thing, "get_held_items") then
+			local held = {}
+			for _, item in thing:get_held_items() do
+				table.insert(held, snapshot_ref_name(item))
+			end
+			out.held = held
+		end
+		if agent.has_proc(thing, "get_equipped_items") then
+			local worn = {}
+			for _, item in thing:get_equipped_items() do
+				table.insert(worn, snapshot_ref_name(item))
+			end
+			out.worn = worn
+		end
+		local holder = agent.get(thing, "reagents", nil)
+		if holder ~= nil and agent.get(holder, "reagent_list", nil) ~= nil then
+			out.reagents = agent.reagents(thing)
+		end
+		out.traits = agent.traits(thing)
+	elseif agent.istype(thing, "/turf") then
+		local air = thing:return_air()
+		if air ~= nil then
+			out.air = {
+				pressure = air:return_pressure(),
+				temperature = air:return_temperature(),
+				total_moles = air:total_moles(),
+			}
+		end
+	end
+	if vars ~= nil then
+		local extra = {}
+		for _, name in vars do
+			extra[tostring(name)] = agent.get(thing, tostring(name), "<no such var>")
+		end
+		out.vars = extra
+	end
+	return out
+end
+
+-- diff(before, after): recursive comparison of two plain tables (e.g. two agent.snapshot results).
+-- Returns { ["path.to.key"] = { before = ..., after = ... } } for every difference.
+function agent.diff(before, after, path)
+	path = path or ""
+	local changes = {}
+	if type(before) ~= "table" or type(after) ~= "table" then
+		if before ~= after then
+			changes[path] = { before = before, after = after }
+		end
+		return changes
+	end
+	for key, value in before do
+		local sub_path = path == "" and tostring(key) or (path .. "." .. tostring(key))
+		if after[key] == nil then
+			changes[sub_path] = { before = value, after = nil }
+		else
+			for sub_key, sub_change in agent.diff(value, after[key], sub_path) do
+				changes[sub_key] = sub_change
+			end
+		end
+	end
+	for key, value in after do
+		if before[key] == nil then
+			local sub_path = path == "" and tostring(key) or (path .. "." .. tostring(key))
+			changes[sub_path] = { before = nil, after = value }
+		end
+	end
+	return changes
+end
+
+-- push_uis(thing): push fresh tgui data to every open UI of thing. Lua var writes don't refresh open windows
+-- on their own; call this before reading a window's state after changing vars from Lua.
+function agent.push_uis(thing)
+	if thing == nil then
+		return false
+	end
+	dm.global_vars.SStgui:update_uis(thing)
+	return true
+end
+
 return agent

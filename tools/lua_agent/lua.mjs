@@ -6,6 +6,7 @@
 //   node tools/lua_agent/lua.mjs <file.lua | ->      run a file, or stdin
 //   node tools/lua_agent/lua.mjs poll [--since N]    later output of the state (sleeping tasks, timers, signal handlers)
 //   node tools/lua_agent/lua.mjs info | states | reset
+//   node tools/lua_agent/lua.mjs call ACTION [JSON]  any topic action (snapshot, find, mobs, logs, mark, selftest, ...), reply printed as JSON
 //
 // Options:
 //   --state NAME   Lua state (default "agent"). New states get the globals SS13 and agent (lua/agent.lua).
@@ -24,10 +25,10 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { jsonQuery, topic, MAX_QUERY_BYTES } from "./topic.mjs";
 
-const USAGE = "usage: lua.mjs [-e CODE | FILE | - | poll | info | states | reset] [--state NAME] [--wait S] [--port N] [--host H] [--json]";
+const USAGE = "usage: lua.mjs [-e CODE | FILE | - | poll | info | states | reset | call ACTION [JSON]] [--state NAME] [--wait S] [--port N] [--host H] [--json]";
 
 export function parseArgs(argv) {
-  const opt = { command: "run", code: null, file: null, state: "agent", wait: 0, port: null, host: "127.0.0.1", json: false, since: null };
+  const opt = { command: "run", code: null, file: null, state: "agent", wait: 0, port: null, host: "127.0.0.1", json: false, since: null, action: null, callFields: "{}" };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = () => {
@@ -41,7 +42,11 @@ export function parseArgs(argv) {
     else if (arg === "--host") opt.host = value();
     else if (arg === "--since") opt.since = Number(value());
     else if (arg === "--json") opt.json = true;
-    else if (["poll", "info", "states", "reset"].includes(arg)) opt.command = arg;
+    else if (arg === "call") {
+      opt.command = "call";
+      opt.action = value();
+      opt.callFields = i + 1 < argv.length && !argv[i + 1].startsWith("--") ? value() : "{}";
+    } else if (["poll", "info", "states", "reset"].includes(arg)) opt.command = arg;
     else if (arg === "-h" || arg === "--help") throw new Error(USAGE);
     else if (!arg.startsWith("--") && opt.file == null) opt.file = arg;
     else throw new Error(`unknown argument ${arg}\n${USAGE}`);
@@ -104,7 +109,9 @@ export function formatEntry(entry) {
     const stack = Array.isArray(entry.stack) ? `\n  ${entry.stack.join("\n  ")}` : "";
     return `RUNTIME: ${entry.message} (${entry.file}:${entry.line})${stack}`;
   }
-  if (status === "error" || status === "panic") return `ERROR (${entry.name ?? "?"}): ${entry.message}`;
+  if (status === "error" || status === "panic") return `ERROR (${entry.name ?? "?"})${entry.code ? ` [${entry.code}]` : ""}: ${entry.message}`;
+  if (status === "event") return `EVENT ${entry.signal ?? "?"} from ${entry.source ?? "?"} args=${JSON.stringify(entry.args ?? null)}${entry.time != null ? ` (t=${entry.time})` : ""}`;
+  if (status === "journal") return `JOURNAL ${entry.target ?? "?"}.${entry.var ?? "?"}: ${JSON.stringify(entry.old ?? null)} -> ${JSON.stringify(entry.new ?? null)}`;
   const values = entry.return_values?.length ? ` ${JSON.stringify(entry.return_values)}` : "";
   return `[${entry.name ?? "task"}] ${status}${values}${entry.message ? `: ${entry.message}` : ""}`;
 }
@@ -175,6 +182,19 @@ async function main() {
 
   if (opt.command === "info" || opt.command === "states" || opt.command === "reset") {
     const reply = await call(opt.command, { state: opt.state });
+    console.log(JSON.stringify(reply, null, 1));
+    return reply.ok ? 0 : 1;
+  }
+
+  if (opt.command === "call") {
+    let fields = {};
+    try {
+      fields = JSON.parse(opt.callFields);
+    } catch (error) {
+      console.error(`call fields are not valid JSON: ${error.message}`);
+      return 2;
+    }
+    const reply = await call(opt.action, fields);
     console.log(JSON.stringify(reply, null, 1));
     return reply.ok ? 0 : 1;
   }

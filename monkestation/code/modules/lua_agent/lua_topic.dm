@@ -9,6 +9,8 @@
 #define LUA_UPLOAD_MAX 4000000
 /// State the topic runs code in when the request names none
 #define LUA_TOPIC_DEFAULT_STATE "agent"
+/// Most var edits one state's journal keeps
+#define LUA_JOURNAL_MAX 200
 
 /datum/lua_state
 	/// Output for /datum/world_topic/lua: every entry log_result() keeps, in order, as JSON-safe lists with a "seq" number.
@@ -16,9 +18,17 @@
 	var/list/feed
 	/// seq of the newest feed entry
 	var/feed_seq = 0
+	/// How the last run into this state was invoked: "topic-userless", "topic-as" or "editor-admin". Stamped onto feed entries.
+	var/current_channel
+	/// When TRUE, every Lua var write is recorded on the feed and in journal_log (see record_journal()).
+	var/journal = FALSE
+	/// Var edits recorded while journal is on: lists with "target" (weakref), "var", "old", "new". Capped at LUA_JOURNAL_MAX.
+	var/list/journal_log
+	/// Active signal watches: "[ref]|[signal]" -> /datum/lua_watch. Qdel'd when the state is reset.
+	var/list/watches
 
 /datum/lua_state/proc/add_to_feed(list/result)
-	var/list/entry = list("seq" = ++feed_seq, "status" = result["status"])
+	var/list/entry = list("status" = result["status"])
 	if(!isnull(result["name"]))
 		entry["name"] = result["name"]
 	var/message = result["message"]
@@ -29,15 +39,50 @@
 		entry["message"] = message
 	if(islist(result["return_values"]))
 		entry["return_values"] = lua_json(result["return_values"])
+	if(!isnull(result["code"]))
+		entry["code"] = result["code"]
 	if(entry["status"] == "runtime")
 		entry["file"] = result["file"]
 		entry["line"] = result["line"]
 		entry["stack"] = lua_json(result["stack"])
 	if(!isnull(result["repeats"]))
 		entry["repeats"] = result["repeats"]
+	add_event(entry)
+
+/// Appends an entry to the state's feed with the next seq number, stamps the current channel, and trims the feed. Returns the entry.
+/datum/lua_state/proc/add_event(list/entry)
+	if(isnull(feed))
+		feed = list()
+	entry["seq"] = ++feed_seq
+	if(current_channel && isnull(entry["channel"]))
+		entry["channel"] = current_channel
 	feed += list(entry)
 	if(length(feed) > LUA_FEED_MAX)
 		feed.Cut(1, 2)
+	return entry
+
+/// Records one Lua var write (old -> new) on the feed and in journal_log. Called by wrap_lua_set_var() while journal is on.
+/datum/lua_state/proc/record_journal(datum/target, var_name, old_value, new_value)
+	add_event(list(
+		"status" = "journal",
+		"target" = lua_describe_ref(target),
+		"var" = var_name,
+		"old" = lua_json(old_value),
+		"new" = lua_json(new_value),
+		"time" = world.time,
+	))
+	if(isnull(journal_log))
+		journal_log = list()
+	journal_log += list(list(
+		"target" = WEAKREF(target),
+		"target_text" = lua_describe_ref(target),
+		"var" = var_name,
+		"old" = isdatum(old_value) ? WEAKREF(old_value) : old_value,
+		"new" = isdatum(new_value) ? WEAKREF(new_value) : new_value,
+		"time" = world.time,
+	))
+	if(length(journal_log) > LUA_JOURNAL_MAX)
+		journal_log.Cut(1, 2)
 
 /**
  * Runs Lua for local tools without the Lua editor, CDP or a client.
@@ -50,7 +95,11 @@
  * - info: map, round, players and Lua states.
  * - states: Lua state names.
  * - reset {state}: drops the state; the next run makes a fresh one.
- * Every reply has "ok"; failed requests have "error". Code runs without usr, like any userless proccall.
+ * - snapshot/find/mobs/describe/chat/logs/mark/sincemark/watch/unwatch/watches/click/rollback/selftest:
+ *   structured read and action endpoints for LLM tooling, implemented in lua_topic_actions.dm.
+ * Every reply has "ok"; failed requests have "error" and a machine-readable "code". Replies carry "channel"
+ * ("topic-userless", "topic-as" or "editor-admin"), "world_time" and "build" metadata.
+ * Code runs without usr, like any userless proccall, unless run passes "as_ckey" (config-gated, logged).
  * Only answers 127.0.0.1 / ::1. tools/lua_agent/lua.mjs is the client.
  */
 /datum/world_topic/lua
@@ -62,9 +111,9 @@
 
 /datum/world_topic/lua/Run(list/input)
 	if(!(addr in list("127.0.0.1", "::1")))
-		return list("ok" = FALSE, "error" = "the lua topic only answers 127.0.0.1")
+		return list("ok" = FALSE, "error" = "the lua topic only answers 127.0.0.1", "code" = "bad_addr")
 	if(SSlua.initialized != TRUE)
-		return list("ok" = FALSE, "error" = "SSlua is not initialized (the server is still starting, or dreamluau failed to load)")
+		return list("ok" = FALSE, "error" = "SSlua is not initialized (the server is still starting, or dreamluau failed to load)", "code" = "sslua_not_initialized")
 	var/action = input["lua"]
 	switch(action)
 		if("run")
@@ -74,7 +123,7 @@
 		if("poll")
 			var/datum/lua_state/state = find_state(input["state"])
 			if(!state)
-				return list("ok" = FALSE, "error" = "no Lua state named \"[input["state"] || LUA_TOPIC_DEFAULT_STATE]\"")
+				return list("ok" = FALSE, "error" = "no Lua state named \"[input["state"] || LUA_TOPIC_DEFAULT_STATE]\"", "code" = "no_such_state")
 			if(isnull(state.feed))
 				state.feed = list()
 			var/since = input["since"]
@@ -88,7 +137,36 @@
 			return list("ok" = TRUE, "states" = names)
 		if("reset")
 			return reset(input)
-	return list("ok" = FALSE, "error" = "unknown action \"[action]\"; actions: run, upload, poll, info, states, reset")
+		// structured read/actions added for LLM tooling (see lua_topic_actions.dm)
+		if("snapshot")
+			return action_snapshot(input)
+		if("find")
+			return action_find(input)
+		if("mobs")
+			return action_mobs(input)
+		if("describe")
+			return action_describe(input)
+		if("chat")
+			return action_chat(input)
+		if("logs")
+			return action_logs(input)
+		if("mark")
+			return action_mark(input)
+		if("sincemark")
+			return action_sincemark(input)
+		if("watch")
+			return action_watch(input)
+		if("unwatch")
+			return action_unwatch(input)
+		if("watches")
+			return action_watches(input)
+		if("click")
+			return action_click(input)
+		if("rollback")
+			return action_rollback(input)
+		if("selftest")
+			return action_selftest(input)
+	return list("ok" = FALSE, "error" = "unknown action \"[action]\"; actions: run, upload, poll, info, states, reset, snapshot, find, mobs, describe, chat, logs, mark, sincemark, watch, unwatch, watches, click, rollback, selftest", "code" = "unknown_action")
 
 /datum/world_topic/lua/proc/find_state(state_name)
 	state_name = state_name || LUA_TOPIC_DEFAULT_STATE
@@ -104,9 +182,9 @@
 		code = uploads[upload_id]
 		uploads -= upload_id
 		if(isnull(code))
-			return list("ok" = FALSE, "error" = "no upload with id \"[upload_id]\"")
+			return list("ok" = FALSE, "error" = "no upload with id \"[upload_id]\"", "code" = "no_such_upload")
 	if(!istext(code) || !length(code))
-		return list("ok" = FALSE, "error" = "no code")
+		return list("ok" = FALSE, "error" = "no code", "code" = "no_code")
 	var/datum/lua_state/state = find_state(input["state"])
 	var/since
 	if(state)
@@ -117,29 +195,51 @@
 		// a new state: its output starts with the prelude's, so a broken lua/agent.lua shows up
 		state = new(input["state"] || LUA_TOPIC_DEFAULT_STATE)
 		if(QDELETED(state))
-			return list("ok" = FALSE, "error" = "could not create a Lua state")
+			return list("ok" = FALSE, "error" = "could not create a Lua state", "code" = "state_create_failed")
 		SSlua.states += state
 		state.feed = list()
 		since = 0
 		var/list/prelude_result = state.load_script("SS13 = require(\"SS13\")\nagent = require(\"agent\")")
 		if(prelude_result["status"] != "finished")
 			state.log_result(prelude_result)
+	// as_ckey: run as a connected player's mob, so checks that look at usr.client pass. Localhost only, config-gated, logged.
+	var/as_ckey = input["as_ckey"]
+	var/mob/as_mob
+	if(!isnull(as_ckey) && as_ckey != "")
+		if(!CONFIG_GET(flag/lua_topic_as_ckey))
+			return list("ok" = FALSE, "error" = "as_ckey is disabled (set LUA_TOPIC_AS_CKEY 1 in config/lua.txt)", "code" = "as_ckey_disabled")
+		as_ckey = ckey("[as_ckey]")
+		var/client/player_client = GLOB.directory[as_ckey]
+		if(!player_client?.mob)
+			return list("ok" = FALSE, "error" = "no connected player with ckey \"[as_ckey]\"", "code" = "no_such_player")
+		as_mob = player_client.mob
+	state.current_channel = as_mob ? "topic-as" : "topic-userless"
+	if(!isnull(input["journal"]))
+		state.journal = lua_json_bool(input["journal"])
 	// logged before the run as well: if the code takes the server down, this is the last thing in debug.log
-	log_lua("lua topic from [addr] runs [length(code)] bytes in state [state.display_name]:\n<code>[code]</code>")
+	log_lua("lua topic from [addr] runs [length(code)] bytes in state [state.display_name][as_mob ? " as [as_ckey] ([REF(as_mob)])" : ""]:\n<code>[code]</code>")
+	var/old_usr = usr
+	if(as_mob)
+		// usr propagates down the call chain: load_script() picks it up for GLOB.lua_usr and DREAMLUAU_SET_USR
+		usr = as_mob
+		state.ckey_last_runner = as_ckey
 	var/list/result = state.load_script(code)
+	usr = old_usr
 	var/output_end = state.feed_seq
 	state.log_result(result)
-	return reply(state, result, since, output_end)
+	var/list/data = reply(state, result, since, output_end)
+	data["usr"] = as_mob ? as_ckey : null
+	return data
 
 /datum/world_topic/lua/proc/upload(list/input)
 	var/upload_id = "[input["id"]]"
 	var/data = input["data"]
 	if(!length(upload_id) || !istext(data))
-		return list("ok" = FALSE, "error" = "upload needs id and data")
+		return list("ok" = FALSE, "error" = "upload needs id and data", "code" = "bad_arguments")
 	var/so_far = uploads[upload_id] || ""
 	if(length(so_far) + length(data) > LUA_UPLOAD_MAX)
 		uploads -= upload_id
-		return list("ok" = FALSE, "error" = "upload \"[upload_id]\" is over [LUA_UPLOAD_MAX] characters")
+		return list("ok" = FALSE, "error" = "upload \"[upload_id]\" is over [LUA_UPLOAD_MAX] characters", "code" = "upload_too_large")
 	uploads[upload_id] = so_far + data
 	return list("ok" = TRUE, "id" = upload_id, "length" = length(uploads[upload_id]))
 
@@ -150,6 +250,8 @@
 		data["status"] = result["status"]
 		if(!isnull(result["message"]))
 			data["message"] = copytext("[result["message"]]", 1, LUA_FEED_MESSAGE_MAX)
+		if(!isnull(result["code"]))
+			data["code"] = result["code"]
 		if(islist(result["return_values"]))
 			data["return_values"] = lua_json(result["return_values"])
 	var/list/output = list()
@@ -162,6 +264,11 @@
 	var/list/threads = state.get_tasks()
 	data["sleeping"] = length(threads?["sleeps"])
 	data["yielded"] = length(threads?["yields"])
+	// tooling metadata: which channel ran this, when, and on what build
+	data["channel"] = state.current_channel
+	data["world_time"] = world.time
+	data["round_time"] = ROUND_TIME()
+	data["build"] = lua_build_info()
 	// one topic reply holds under 64 KB: send the first entries, the client polls for the rest from "cursor"
 	while(length(json_encode(data)) > LUA_TOPIC_REPLY_MAX && length(output))
 		output.Cut(length(output))
@@ -195,6 +302,11 @@
 		"players" = players,
 		"states" = states,
 		"execution_limit" = CONFIG_GET(number/lua_execution_limit),
+		"as_ckey_allowed" = CONFIG_GET(flag/lua_topic_as_ckey),
+		"dreamluau" = DREAMLUAU_EXISTS ? "loaded" : "missing",
+		"log_directory" = GLOB.log_directory,
+		"build" = lua_build_info(),
+		"actions" = list("run", "upload", "poll", "info", "states", "reset", "snapshot", "find", "mobs", "describe", "chat", "logs", "mark", "sincemark", "watch", "unwatch", "watches", "click", "rollback", "selftest"),
 	)
 
 /datum/world_topic/lua/proc/reset(list/input)
@@ -207,6 +319,13 @@
 	for(var/list/resume as anything in SSlua.resumes.Copy())
 		if(resume["state"] == state)
 			SSlua.resumes -= list(resume)
+	// drop the state's signal watches so they don't outlive the state
+	for(var/key in state.watches)
+		var/datum/lua_watch/watch = state.watches[key]
+		qdel(watch)
+	state.watches = null
+	state.journal_log = null
+	SSlua.needs_gc_cycle -= state // SSlua.fire() would collect_garbage() the killed state otherwise
 	var/kill_error = DREAMLUAU_KILL_STATE(state.internal_id)
 	// dreamluau reuses the id for the next state; the old datum (still referenced by its signal handlers and timers) must not reach it
 	state.internal_id = null
@@ -217,4 +336,5 @@
 #undef LUA_TOPIC_REPLY_MAX
 #undef LUA_UPLOAD_MAX
 #undef LUA_TOPIC_DEFAULT_STATE
+#undef LUA_JOURNAL_MAX
 #endif
